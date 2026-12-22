@@ -1,0 +1,563 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+const PORT = process.env.PORT || 3000;
+
+app.use(express.static('public'));
+
+const CATS = [
+'🧩 المثل بالإيموجي',
+'🧠 معلومات عامة',
+'🎬 الفيلم أو المسلسل',
+'⚽ الرياضة',
+'🔤 رتب الحروف',
+'🕵️ من أنا؟',
+'🖼️ خمن الصورة',
+'😂 أكمل المثل',
+'⚡ صح أم خطأ',
+'🎵 خمن الأغنية'
+];
+
+const RAW = [
+`🐒👁️👩‍👦🦌|القرد في عين أمه غزال|1
+✋☝️🚫👏|يد واحدة ما تصفق|1
+🐦✋ 🔟🌳|عصفور في اليد ولا عشرة على الشجرة|2
+🚪🌬️ 😌|الباب اللي يجيك منه الريح سده واستريح|2
+💧💧➡️🌊|قطرة على قطرة يصير غدير|2`,
+
+`ما أكبر كوكب في المجموعة الشمسية؟|المشتري|1
+ما عاصمة أستراليا؟|كانبرا|2
+من اخترع المصباح المتوهج العملي وسوّقه عام 1879؟|توماس إديسون|1
+في أي عام فتح المسلمون الأندلس (ميلادياً)؟|711م|3
+ما أسرع حيوان بري؟|الفهد الصياد|1
+ما الرمز الكيميائي للذهب؟|Au|2
+من أول إنسان سافر إلى الفضاء؟|يوري غاغارين|2
+ما أطول سلسلة جبال على اليابسة؟|جبال الأنديز|3`,
+
+`🦁👑|الأسد الملك|1
+🚢🧊💔|تيتانيك|1
+🐠🔍|البحث عن نيمو|1
+🕷️👨|سبايدرمان|1
+🐀👨‍🍳🇫🇷|راتاتوي|2
+👴🏠🎈|Up (فوق)|2
+💊🔴🔵🕶️|The Matrix|3`,
+
+`كم لاعباً لفريق كرة القدم داخل الملعب؟|11|1
+من فاز بكأس العالم 2022؟|الأرجنتين|1
+أين أقيمت أول بطولة كأس عالم عام 1930؟|الأوروغواي|2
+كم حلقة في شعار الأولمبياد؟|خمس|1
+في أي رياضة تُستخدم الريشة الطائرة؟|البادمنتون|2
+ما طول سباق الماراثون؟|42.195 كم|3`,
+
+`مدرسة|مدرسة|1
+برتقال|برتقال|1
+طائرة|طائرة|1
+مستشفى|مستشفى|2
+حاسوب|حاسوب|2
+استراتيجية|استراتيجية|3`,
+
+`عالم مسلم، لقبي الشيخ الرئيس، وكتبت «القانون في الطب»|ابن سينا|2
+رحالة من طنجة، ودُوّنت رحلتي في «تحفة النظار»|ابن بطوطة|2
+فيزيائي صاحب النسبية، ومعادلتي E=mc²|أينشتاين|1
+لاعب أرجنتيني، رقمي 10، وتُوّجت بمونديال 2022|ميسي|1
+عالم من البصرة، رائد علم البصريات|ابن الهيثم|3`,
+
+`🐫|جمل|1
+🦒|زرافة|1
+🗼|برج إيفل|2
+🗽|تمثال الحرية|1
+🕋|الكعبة المشرفة|1
+🦩|طائر الفلامنجو|2
+🗿|تماثيل جزيرة الفصح|3`,
+
+`من جدّ...|وجد|1
+الصديق وقت...|الضيق|1
+في التأني السلامة...|وفي العجلة الندامة|1
+مد رجولك...|على قد لحافك|2
+اللي ما يعرف الصقر...|يشويه|2
+رب أخ لك...|لم تلده أمك|3`,
+
+`الشمس نجم|صح|1
+الحوت من الأسماك|خطأ، فهو من الثدييات|1
+للأخطبوط ثلاثة قلوب|صح|2
+سور الصين العظيم يُرى بسهولة بالعين من القمر|خطأ|2
+العسل لا يفسد إذا حُفظ جيداً|صح|1
+الزرافة لديها فقرات رقبة أكثر من الإنسان|خطأ، كلاهما سبع|3`,
+
+`🌍🤝🎤|We Are the World|3
+🎂🎉🕯️|سنة حلوة يا جميل|1
+⭐✨👶|Twinkle Twinkle Little Star|1
+🦈👶🎶|Baby Shark|1
+🔔🛷❄️|Jingle Bells|2
+📖👄❤️|مدرسة الحب|3`
+];
+
+const BANK = RAW.flatMap((group, c) =>
+    group.split('\n').map(line => {
+        const [q, a, d] = line.split('|');
+        return { c, q, a, d: +d };
+    })
+);
+
+const rooms = new Map();
+
+function cleanName(v, fallback) {
+    return String(v || fallback).trim().slice(0, 24) || fallback;
+}
+
+function publicState(r) {
+    return {
+        code: r.code,
+        teams: r.teams,
+        players: [...r.players.values()].map(p => ({
+            id: p.id,
+            name: p.name,
+            team: p.team,
+            host: p.host
+        })),
+        status: r.status,
+        round: r.round,
+        total: r.total,
+        question: r.question ? {
+            c: r.question.c,
+            q: r.question.q,
+            d: r.question.d,
+            a: r.answerShown ? r.question.a : null
+        } : null,
+        scores: r.scores,
+        buzzed: r.buzzed,
+        answerShown: r.answerShown,
+        message: r.message,
+        timeLeft: r.timeLeft,
+        winner: r.winner
+    };
+}
+
+function sendRoom(r) {
+    io.to(r.code).emit('state', publicState(r));
+}
+
+function pickQuestion(r) {
+    const eligible = r.pool.filter(q =>
+        r.categories.includes(q.c)
+    );
+
+    if (!eligible.length) return null;
+
+    const chosen = eligible[
+        Math.floor(Math.random() * eligible.length)
+    ];
+
+    r.pool.splice(r.pool.indexOf(chosen), 1);
+
+    return chosen;
+}
+
+function finishGame(r) {
+    r.status = 'finished';
+
+    r.winner =
+        r.scores[0] === r.scores[1]
+        ? -1
+        : r.scores[0] > r.scores[1] ? 0 : 1;
+
+    r.question = null;
+
+    clearInterval(r.timer);
+}
+
+function startRound(r) {
+    clearInterval(r.timer);
+
+    if (r.round >= r.total) {
+        finishGame(r);
+        return;
+    }
+
+    const question = pickQuestion(r);
+
+    if (!question) {
+        finishGame(r);
+        return;
+    }
+
+    r.round++;
+    r.question = question;
+    r.buzzed = null;
+    r.answerShown = false;
+    r.message = 'أول فريق يضغط زر الإجابة يحصل على الفرصة';
+    r.timeLeft = r.seconds;
+    r.status = 'playing';
+
+    r.timer = setInterval(() => {
+        if (r.status !== 'playing') return;
+
+        r.timeLeft--;
+
+        sendRoom(r);
+
+        if (r.timeLeft <= 0) {
+            clearInterval(r.timer);
+
+            r.status = 'judging';
+            r.message = 'انتهى الوقت';
+
+            sendRoom(r);
+        }
+    }, 1000);
+}
+
+io.on('connection', socket => {
+
+    // إنشاء غرفة
+    socket.on('createRoom', (data, cb) => {
+
+        let code;
+
+        do {
+            code = String(
+                100000 + Math.floor(Math.random() * 900000)
+            );
+        } while (rooms.has(code));
+
+        const categories = Array.isArray(data?.categories)
+            ? data.categories.filter(n =>
+                Number.isInteger(n) &&
+                n >= 0 &&
+                n < CATS.length
+            )
+            : CATS.map((_, i) => i);
+
+        const validCategories = categories.length
+            ? categories
+            : CATS.map((_, i) => i);
+
+        const available = BANK.filter(q =>
+            validCategories.includes(q.c)
+        );
+
+        const r = {
+            code,
+            hostId: socket.id,
+
+            players: new Map(),
+
+            teams: [
+                cleanName(data?.teams?.[0], 'الفريق الأول'),
+                cleanName(data?.teams?.[1], 'الفريق الثاني')
+            ],
+
+            scores: [0, 0],
+
+            round: 0,
+
+            total: Math.min(
+                available.length,
+                Math.min(50, Math.max(3, Number(data?.total) || 15))
+            ),
+
+            seconds: Math.min(
+                120,
+                Math.max(10, Number(data?.seconds) || 30)
+            ),
+
+            categories: validCategories,
+
+            pool: [...BANK],
+
+            status: 'lobby',
+
+            question: null,
+
+            buzzed: null,
+
+            answerShown: false,
+
+            message: 'بانتظار انضمام اللاعبين',
+
+            winner: null,
+
+            timer: null
+        };
+
+        r.players.set(socket.id, {
+            id: socket.id,
+            name: cleanName(data?.name, 'الحكم'),
+            team: null,
+            host: true
+        });
+
+        rooms.set(code, r);
+
+        socket.join(code);
+
+        cb?.({ ok: true, code });
+
+        sendRoom(r);
+    });
+
+    // دخول غرفة
+    socket.on('joinRoom', (data, cb) => {
+
+        const code = String(data?.code || '').trim();
+
+        const r = rooms.get(code);
+
+        if (!r)
+            return cb?.({
+                ok: false,
+                error: 'رمز الغرفة غير صحيح'
+            });
+
+        if (r.status !== 'lobby')
+            return cb?.({
+                ok: false,
+                error: 'اللعبة بدأت بالفعل'
+            });
+
+        if (r.players.has(socket.id))
+            return cb?.({
+                ok: false,
+                error: 'أنت داخل الغرفة بالفعل'
+            });
+
+        const team = Number(data?.team);
+
+        if (team !== 0 && team !== 1)
+            return cb?.({
+                ok: false,
+                error: 'اختر فريقاً'
+            });
+
+        r.players.set(socket.id, {
+            id: socket.id,
+            name: cleanName(data?.name, 'لاعب'),
+            team,
+            host: false
+        });
+
+        socket.join(code);
+
+        cb?.({ ok: true, code });
+
+        sendRoom(r);
+    });
+
+    // تغيير الفريق
+    socket.on('selectTeam', (data, cb) => {
+
+        const r = rooms.get(String(data?.code || ''));
+
+        if (!r || r.status !== 'lobby')
+            return cb?.({ ok: false, error: 'لا يمكن تغيير الفريق الآن' });
+
+        const p = r.players.get(socket.id);
+
+        if (!p || p.host)
+            return cb?.({ ok: false, error: 'غير مسموح' });
+
+        const team = Number(data.team);
+
+        if (team !== 0 && team !== 1)
+            return cb?.({ ok: false, error: 'فريق غير صحيح' });
+
+        p.team = team;
+
+        cb?.({ ok: true });
+
+        sendRoom(r);
+    });
+
+    // بدء اللعبة
+    socket.on('startGame', data => {
+
+        const r = rooms.get(String(data?.code || ''));
+
+        if (!r || socket.id !== r.hostId)
+            return;
+
+        if (r.status !== 'lobby')
+            return;
+
+        startRound(r);
+
+        sendRoom(r);
+    });
+
+    // ضغط زر الإجابة
+    socket.on('buzz', data => {
+
+        const r = rooms.get(String(data?.code || ''));
+
+        if (!r || r.status !== 'playing')
+            return;
+
+        if (r.buzzed !== null)
+            return;
+
+        const p = r.players.get(socket.id);
+
+        if (!p || p.host || p.team === null)
+            return;
+
+        r.buzzed = {
+            team: p.team,
+            player: p.name
+        };
+
+        r.status = 'judging';
+
+        clearInterval(r.timer);
+
+        r.message =
+            `${p.name} من ${r.teams[p.team]} ضغط أولاً`;
+
+        sendRoom(r);
+    });
+
+    // قرار الحكم
+    socket.on('judge', data => {
+
+        const r = rooms.get(String(data?.code || ''));
+
+        if (!r || socket.id !== r.hostId)
+            return;
+
+        if (r.status !== 'judging' || !r.question)
+            return;
+
+        const correct = !!data?.correct;
+
+        if (correct && r.buzzed) {
+
+            const team = r.buzzed.team;
+            const points = r.question.d * 100;
+
+            r.scores[team] += points;
+
+            r.message =
+                `إجابة صحيحة! +${points} نقطة لـ ${r.teams[team]}`;
+
+            r.answerShown = true;
+            r.status = 'revealed';
+
+        } else if (r.buzzed) {
+
+            r.message =
+                `إجابة خاطئة من ${r.teams[r.buzzed.team]}، يمكن للفريق الآخر المحاولة`;
+
+            r.buzzed = null;
+
+            r.status = 'playing';
+
+            r.timeLeft = Math.min(10, r.seconds);
+
+            clearInterval(r.timer);
+
+            r.timer = setInterval(() => {
+
+                if (r.status !== 'playing') return;
+
+                r.timeLeft--;
+
+                sendRoom(r);
+
+                if (r.timeLeft <= 0) {
+
+                    clearInterval(r.timer);
+
+                    r.status = 'judging';
+
+                    r.message = 'انتهى الوقت';
+
+                    sendRoom(r);
+                }
+
+            }, 1000);
+
+        } else {
+
+            r.answerShown = true;
+            r.status = 'revealed';
+            r.message = 'تم إظهار الإجابة';
+        }
+
+        sendRoom(r);
+    });
+
+    // إظهار الإجابة
+    socket.on('showAnswer', data => {
+
+        const r = rooms.get(String(data?.code || ''));
+
+        if (!r || socket.id !== r.hostId || !r.question)
+            return;
+
+        if (!['playing', 'judging'].includes(r.status))
+            return;
+
+        clearInterval(r.timer);
+
+        r.answerShown = true;
+        r.status = 'revealed';
+        r.message = 'الإجابة الصحيحة';
+
+        sendRoom(r);
+    });
+
+    // السؤال التالي
+    socket.on('nextRound', data => {
+
+        const r = rooms.get(String(data?.code || ''));
+
+        if (!r || socket.id !== r.hostId)
+            return;
+
+        if (r.status !== 'revealed')
+            return;
+
+        startRound(r);
+
+        sendRoom(r);
+    });
+
+    // خروج لاعب
+    socket.on('disconnect', () => {
+
+        for (const [code, r] of rooms) {
+
+            if (!r.players.has(socket.id))
+                continue;
+
+            r.players.delete(socket.id);
+
+            if (r.hostId === socket.id) {
+
+                clearInterval(r.timer);
+
+                io.to(code).emit(
+                    'roomClosed',
+                    'انقطع اتصال الحكم وأُغلقت الغرفة.'
+                );
+
+                rooms.delete(code);
+
+            } else {
+
+                sendRoom(r);
+            }
+
+            break;
+        }
+    });
+
+});
+
+server.listen(PORT, () => {
+    console.log(`Tahadi server running on ${PORT}`);
+});
