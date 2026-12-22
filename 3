@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تحدي الفريقين</title>
+
+<script src="/socket.io/socket.io.js"></script>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Lalezar&family=Tajawal:wght@500;800&display=swap');
+
+:root {
+  --a:#e5484d;
+  --b:#1f8fff;
+  --gold:#ffd23f;
+}
+
+* { box-sizing:border-box }
+
+body {
+  margin:0;
+  min-height:100vh;
+  background:#24135f;
+  color:white;
+  font:500 17px Tajawal,sans-serif;
+  text-align:center;
+}
+
+main {
+  max-width:760px;
+  margin:auto;
+  padding:16px;
+}
+
+h1,h2,.q,.score b {
+  font-family:Lalezar,Tajawal,sans-serif;
+  font-weight:400;
+}
+
+h1 {
+  font-size:clamp(3rem,13vw,5rem);
+  color:var(--gold);
+  margin:25px 0;
+}
+
+button,input,select {
+  font:800 1rem Tajawal,sans-serif;
+  border:0;
+  border-radius:12px;
+  padding:12px;
+  margin:5px;
+}
+
+button {
+  cursor:pointer;
+  background:white;
+  color:#24135f;
+}
+
+button:disabled {
+  opacity:.45;
+  cursor:not-allowed;
+}
+
+.gold { background:var(--gold) }
+.green { background:#35d07f }
+.red { background:#ff7b7b }
+
+.w {
+  width:100%;
+  display:block;
+  margin:9px 0;
+}
+
+.box {
+  background:#36217f;
+  padding:17px;
+  border-radius:18px;
+  margin:12px 0;
+}
+
+.row {
+  display:flex;
+  gap:10px;
+}
+
+.score {
+  flex:1;
+  padding:12px;
+  border-radius:15px;
+}
+
+.score b {
+  font-size:2.5rem;
+  display:block;
+}
+
+.q {
+  font-size:clamp(1.6rem,6vw,2.6rem);
+  margin:20px 0;
+  white-space:pre-line;
+}
+
+#clock {
+  font:2.5rem Lalezar;
+  color:var(--gold);
+}
+
+.hidden { display:none }
+
+.player {
+  background:#493493;
+  padding:10px;
+  margin:6px;
+  border-radius:10px;
+}
+
+.teamA { border-right:5px solid var(--a) }
+.teamB { border-right:5px solid var(--b) }
+
+#message {
+  color:var(--gold);
+  font-size:1.2rem;
+}
+
+input {
+  max-width:100%;
+}
+
+</style>
+</head>
+
+<body>
+<main id="app">
+
+<h1>🎮 تحدي الفريقين</h1>
+
+<div class="box">
+
+<h2>مرحباً بك!</h2>
+
+<button class="gold w" onclick="showCreate()">
+إنشاء غرفة جديدة (الحكم)
+</button>
+
+<button class="w" onclick="showJoin()">
+دخول غرفة
+</button>
+
+</div>
+
+</main>
+
+<script>
+
+const socket = io();
+
+const app = document.getElementById('app');
+
+let roomCode = '';
+let isHost = false;
+let myTeam = null;
+let currentState = null;
+
+function render(html) {
+  app.innerHTML = html;
+}
+
+function showCreate() {
+
+render(`
+<h2>إنشاء غرفة</h2>
+
+<div class="box">
+
+<input id="hostName" class="w" placeholder="اسم الحكم">
+
+<input id="teamA" class="w" value="الفريق الأول">
+
+<input id="teamB" class="w" value="الفريق الثاني">
+
+<label>عدد الأسئلة</label>
+
+<input id="total" type="number" value="15" min="3" max="50">
+
+<label>مدة السؤال</label>
+
+<input id="seconds" type="number" value="30" min="10" max="120">
+
+<button class="gold w" onclick="createRoom()">
+إنشاء الغرفة
+</button>
+
+</div>
+
+<button class="w" onclick="location.reload()">رجوع</button>
+`);
+}
+
+function createRoom() {
+
+const data = {
+  name:document.getElementById('hostName').value,
+  teams:[
+    document.getElementById('teamA').value,
+    document.getElementById('teamB').value
+  ],
+  total:document.getElementById('total').value,
+  seconds:document.getElementById('seconds').value
+};
+
+socket.emit('createRoom',data,result => {
+
+if (!result?.ok) {
+  alert('تعذر إنشاء الغرفة');
+  return;
+}
+
+roomCode = result.code;
+isHost = true;
+
+showLobby();
+
+});
+
+}
+
+function showJoin() {
+
+render(`
+<h2>دخول الغرفة</h2>
+
+<div class="box">
+
+<input id="playerName" class="w" placeholder="اسمك">
+
+<input id="roomCode" class="w" placeholder="رمز الغرفة" maxlength="6">
+
+<button class="gold w" onclick="joinRoom()">
+التالي
+</button>
+
+</div>
+
+<button class="w" onclick="location.reload()">رجوع</button>
+`);
+
+}
+
+function joinRoom() {
+
+const name = document.getElementById('playerName').value.trim();
+
+const code = document.getElementById('roomCode').value.trim();
+
+if (!name || !code) {
+  alert('اكتب اسمك ورمز الغرفة');
+  return;
+}
+
+roomCode = code;
+
+render(`
+<h2>اختر فريقك</h2>
+
+<div class="box">
+
+<input type="hidden" id="joinName" value="${escapeHTML(name)}">
+
+<button class="w" style="background:#e5484d;color:white"
+onclick="enterTeam(0)">
+الفريق الأول 🔴
+</button>
+
+<button class="w" style="background:#1f8fff;color:white"
+onclick="enterTeam(1)">
+الفريق الثاني 🔵
+</button>
+
+</div>
+`);
+
+}
+
+function enterTeam(team) {
+
+const name = document.getElementById('joinName').value;
+
+socket.emit('joinRoom',{
+  code:roomCode,
+  name,
+  team
+},result => {
+
+if (!result?.ok) {
+  alert(result?.error || 'تعذر الدخول');
+  return;
+}
+
+isHost = false;
+myTeam = team;
+
+showLobby();
+
+});
+
+}
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g,c=>({
+    '&':'&amp;',
+    '<':'&lt;',
+    '>':'&gt;',
+    '"':'&quot;',
+    "'":'&#39;'
+  }[c]));
+}
+
+function showLobby() {
+
+render(`
+<h1>🎮 تحدي الفريقين</h1>
+
+<div class="box">
+
+<h2>رمز الغرفة</h2>
+
+<h1>${escapeHTML(roomCode)}</h1>
+
+<button class="gold w" onclick="copyCode()">
+نسخ رمز الغرفة
+</button>
+
+</div>
+
+<div id="players"></div>
+
+${isHost ? `
+<button class="gold w" onclick="startGame()">
+🚀 ابدأ اللعبة
+</button>
+` : `
+<div class="box">بانتظار الحكم لبدء اللعبة...</div>
+`}
+
+`);
+
+if(currentState) updateState(currentState);
+
+}
+
+function copyCode() {
+
+navigator.clipboard?.writeText(roomCode)
+.then(()=>alert('تم نسخ الرمز'))
+.catch(()=>alert('رمز الغرفة: '+roomCode));
+
+}
+
+function startGame() {
+
+socket.emit('startGame',{code:roomCode});
+
+}
+
+function updateState(s) {
+
+currentState = s;
+
+if (!s) return;
+
+if (s.status === 'lobby') {
+
+const list = s.players.map(p=>`
+<div class="player ${p.team===0?'teamA':p.team===1?'teamB':''}">
+${escapeHTML(p.name)}
+${p.host?'👑 الحكم':p.team===null?'لم يختر فريقاً':s.teams[p.team]}
+</div>
+`).join('');
+
+const old = document.getElementById('players');
+
+if(old) old.innerHTML = `
+<h2>اللاعبون (${s.players.length})</h2>
+${list}
+`;
+
+return;
+}
+
+if (s.status === 'finished') {
+
+const winner = s.winner === -1
+? 'تعادل 🤝'
+: '🏆 فاز '+s.teams[s.winner];
+
+render(`
+<h1>${winner}</h1>
+
+${scoreHTML(s)}
+
+<div class="box">
+انتهت المسابقة!
+</div>
+
+${isHost ? `
+<button class="gold w" onclick="location.reload()">
+العودة للقائمة
+</button>
+` : ''}
+`);
+
+return;
+}
+
+render(`
+<h1>🎮 تحدي الفريقين</h1>
+
+<div class="box">
+رمز الغرفة: ${escapeHTML(roomCode)}
+</div>
+
+${scoreHTML(s)}
+
+<div class="box">
+
+<p>السؤال ${s.round} من ${s.total}</p>
+
+<div id="clock">${s.timeLeft}</div>
+
+<div class="q">
+${escapeHTML(s.question?.q || '')}
+</div>
+
+${s.answerShown ? `
+<h2 style="color:#ffd23f">
+الإجابة: ${escapeHTML(s.question?.a || '')}
+</h2>
+` : ''}
+
+<p id="message">${escapeHTML(s.message || '')}</p>
+
+</div>
+
+${playerControls(s)}
+
+${hostControls(s)}
+
+`);
+
+}
+
+function scoreHTML(s) {
+
+return `
+<div class="row">
+
+<div class="score" style="background:var(--a)">
+${escapeHTML(s.teams[0])}
+<b>${s.scores[0]}</b>
+</div>
+
+<div class="score" style="background:var(--b)">
+${escapeHTML(s.teams[1])}
+<b>${s.scores[1]}</b>
+</div>
+
+</div>
+`;
+
+}
+
+function playerControls(s) {
+
+if (isHost || s.answerShown || s.status !== 'playing')
+  return '';
+
+if (s.buzzed)
+  return '<div class="box">تم تسجيل الإجابة الأولى، انتظر الحكم.</div>';
+
+return `
+<button class="gold w" onclick="buzz()">
+✋ اضغط هنا للإجابة
+</button>
+`;
+
+}
+
+function buzz() {
+
+socket.emit('buzz',{code:roomCode});
+
+}
+
+function hostControls(s) {
+
+if (!isHost) return '';
+
+if (s.status === 'judging') {
+
+return `
+<div class="box">
+
+<h2>قرار الحكم</h2>
+
+<button class="green w" onclick="judge(true)">
+✅ إجابة صحيحة
+</button>
+
+<button class="red w" onclick="judge(false)">
+❌ إجابة خاطئة
+</button>
+
+<button class="w" onclick="showAnswer()">
+إظهار الإجابة
+</button>
+
+</div>
+`;
+
+}
+
+if (s.status === 'playing') {
+
+return `
+<button class="w" onclick="showAnswer()">
+إظهار الإجابة
+</button>
+`;
+
+}
+
+if (s.status === 'revealed') {
+
+return `
+<button class="gold w" onclick="nextRound()">
+السؤال التالي
+</button>
+`;
+
+}
+
+return '';
+
+}
+
+function judge(correct) {
+
+socket.emit('judge',{
+  code:roomCode,
+  correct
+});
+
+}
+
+function showAnswer() {
+
+socket.emit('showAnswer',{code:roomCode});
+
+}
+
+function nextRound() {
+
+socket.emit('nextRound',{code:roomCode});
+
+}
+
+socket.on('state',updateState);
+
+socket.on('roomClosed',message=>{
+
+alert(message);
+location.reload();
+
+});
+
+socket.on('connect',()=>{
+
+console.log('Connected to server');
+
+});
+
+socket.on('disconnect',()=>{
+
+alert('انقطع الاتصال بالسيرفر. حاول تحديث الصفحة.');
+
+});
+
+</script>
+
+</body>
+</html>
